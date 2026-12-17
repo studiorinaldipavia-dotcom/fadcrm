@@ -52,8 +52,8 @@ export type QueueData = {
   session: CallSession;
   dial?: DialConfig;
   lead: QueueLead | null;
-  /** il contatto successivo, gia' pronto: serve a passare al prossimo senza aspettare */
-  next?: QueueLead | null;
+  /** i contatti successivi gia' pronti (fino a 2): servono a passare al prossimo senza aspettare */
+  queue?: QueueLead[];
   counts: {
     fresh: number;
     due: number;

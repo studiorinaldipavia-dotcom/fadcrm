@@ -1,0 +1,16 @@
+/* Report completo (Performance) */
+.report-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.report-anon { font-size: 11px; font-weight: 700; }
+.report-cards { padding: 4px 22px 8px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.report-block { padding: 6px 22px 12px; }
+.report-block h3 { margin: 12px 0 8px; font-size: 12px; font-weight: 800; }
+.report-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.report-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.report-table th, .report-table td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.report-table th:first-child, .report-table td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); }
+.report-table th { font-weight: 800; color: var(--ink-soft); }
+.report-table td[title] { cursor: help; }
+.report-daily summary { cursor: pointer; font-size: 12px; font-weight: 800; padding: 8px 0; }
+.report-note { font-size: 10px; line-height: 1.5; }
+@media (max-width: 900px) { .report-cards { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 520px) { .report-cards { padding: 4px 14px 8px; } .report-block { padding: 6px 14px 12px; } }

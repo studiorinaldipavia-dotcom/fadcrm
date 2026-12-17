@@ -326,7 +326,10 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
   const [dialed, setDialed] = useState(false)
   const [addingPhone2, setAddingPhone2] = useState(false)
   const [skipped, setSkipped] = useState<string[]>([])
-  const [toast, setToast] = useState<{ text: string; leadId: string } | null>(null)
+  const [toast, setToast] = useState<{ text: string; leadId: string; name: string } | null>(null)
+  // esiti che il server non ha salvato (passaggio istantaneo al contatto dopo): restano visibili finche' non si risolvono
+  const [failed, setFailed] = useState<{ id: number; name: string; message: string; run: () => Promise<unknown>; toastText: string; leadId: string }[]>([])
+  const failedSeq = useRef(0)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reqId = useRef(0)
   // dopo un esito, per un attimo i pulsanti ignorano i tocchi: un doppio tocco non deve cadere sul contatto successivo
@@ -355,11 +358,12 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
       if (mine !== reqId.current) return true // risposta superata da una piu' recente
       setDialConfig(fresh.dial)
       if (keepCurrent) {
+        // rifornimento: i 3 contatti successivi, senza cambiare quello che l'agente ha davanti
         setData((d) => {
           const current = d?.lead
           if (!current) return fresh
-          const upcoming = fresh.lead && fresh.lead.id !== current.id ? fresh.lead : fresh.next && fresh.next.id !== current.id ? fresh.next : null
-          return { ...fresh, lead: current, next: upcoming }
+          const queue = [fresh.lead, ...(fresh.queue ?? [])].filter((l): l is QueueLead => !!l && l.id !== current.id).slice(0, 3)
+          return { ...fresh, lead: current, queue }
         })
         return true
       }
@@ -378,15 +382,34 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
     }
   }, [])
 
-  /** Mostra subito il contatto successivo (gia' scaricato) */
-  const advanceTo = (upcoming: QueueLead) => {
+  type Effect = { contact?: boolean; appointment?: boolean; stays?: boolean }
+
+  /**
+   * Mostra subito il contatto successivo (gia' scaricato). Quando si arriva all'ultimo del gruppo
+   * si caricano in sottofondo i 3 successivi. I contatori si aggiornano qui; si riallineano col server a ogni gruppo.
+   */
+  const advanceTo = (upcoming: QueueLead, rest: QueueLead[], excludeBase: string[], effect?: Effect) => {
     lockUntil.current = Date.now() + 450
-    setData((d) => (d ? { ...d, lead: upcoming, next: null } : d))
+    setData((d) => {
+      if (!d) return d
+      const c = d.counts
+      const counts = effect
+        ? {
+            ...c,
+            calls: c.calls + 1,
+            to_call: effect.stays ? c.to_call : Math.max(0, c.to_call - 1),
+            contacts: c.contacts + (effect.contact ? 1 : 0),
+            appointments: c.appointments + (effect.appointment ? 1 : 0),
+          }
+        : c
+      return { ...d, lead: upcoming, queue: rest, counts }
+    })
     setNote("")
     setShowNote(false)
     setDialed(false)
     setAddingPhone2(false)
     setSheet(null)
+    if (rest.length === 0) load([...excludeBase, upcoming.id], undefined, true)
   }
 
   useEffect(() => {
@@ -401,26 +424,25 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
     return () => clearInterval(t)
   }, [lead, loading, load, skipped])
 
-  const showToast = (text: string, leadId: string) => {
+  const showToast = (text: string, leadId: string, name: string) => {
     if (toastTimer.current) clearTimeout(toastTimer.current)
-    setToast({ text, leadId })
+    setToast({ text, leadId, name })
     toastTimer.current = setTimeout(() => setToast(null), 8000)
   }
 
   /** Salva l'esito e passa al lead successivo. Se il successivo e' gia' pronto, il cambio e' immediato e il salvataggio prosegue in sottofondo. */
-  const commit = async (run: () => Promise<unknown>, toastText: string) => {
+  const commit = async (run: () => Promise<unknown>, toastText: string, effect?: Effect) => {
     if (!lead || busy || Date.now() < lockUntil.current) return
     setActionError("")
     const leadId = lead.id
     const leadName = fullName(lead) || "il contatto"
-    const upcoming = data?.next ?? null
+    const queue = data?.queue ?? []
 
-    if (upcoming) {
-      advanceTo(upcoming)
+    if (queue.length > 0) {
+      advanceTo(queue[0], queue.slice(1), skipped, effect ?? {})
       run()
-        .then(() => showToast(toastText, leadId))
-        .catch((e) => setActionError(`Esito di ${leadName} non salvato (${errorText(e)}). Il contatto resta in coda.`))
-        .finally(() => load(skipped, undefined, true))
+        .then(() => showToast(toastText, leadId, leadName))
+        .catch((e) => setFailed((f) => [...f, { id: ++failedSeq.current, name: leadName, message: errorText(e), run, toastText, leadId }]))
       return
     }
 
@@ -437,7 +459,7 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
     setLeaving(true)
     await sleep(60)
     await load(skipped)
-    showToast(toastText, leadId)
+    showToast(toastText, leadId, leadName)
     setLeaving(false)
     setBusy(false)
   }
@@ -447,6 +469,7 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
     commit(
       () => setLeadOutcome(lead.id, outcome, note.trim() ? { note: note.trim() } : {}),
       outcome === "segreteria" ? "Segreteria/NR: il contatto va a fine lista" : "Non interessato",
+      outcome === "segreteria" ? { stays: true } : { contact: true },
     )
   }
 
@@ -456,6 +479,7 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
     commit(
       () => setLeadOutcome(lead.id, "appuntamento", { appointment_at: iso, ...(merged ? { note: merged } : {}) }),
       `Appuntamento fissato: ${dateTimeIt(iso)}`,
+      { contact: true, appointment: true },
     )
   }
 
@@ -464,6 +488,7 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
     commit(
       () => setLeadOutcome(lead.id, "da_ricontattare", { ...(iso ? { callback_at: iso } : {}), ...(note.trim() ? { note: note.trim() } : {}) }),
       iso ? `Richiamo fissato: ${dateTimeIt(iso)}` : "Richiamo fra un'ora (in Agenda lead)",
+      { contact: true },
     )
   }
 
@@ -477,6 +502,7 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
     commit(
       () => markWrongNumber(lead.id, reason),
       reason === "inesistente" ? "Numero segnalato come inesistente" : "Segnato come trasferito / persona sbagliata (conta come contatto)",
+      { contact: reason === "persona_sbagliata" },
     )
   }
 
@@ -484,9 +510,9 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
     if (!lead || Date.now() < lockUntil.current) return
     const next = [...skipped, lead.id]
     setSkipped(next)
-    if (data?.next) {
-      advanceTo(data.next)
-      load(next, undefined, true)
+    const queue = data?.queue ?? []
+    if (queue.length > 0) {
+      advanceTo(queue[0], queue.slice(1), next)
       return
     }
     setLeaving(true)
@@ -497,6 +523,7 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
 
   const undo = async () => {
     if (!toast) return
+    if (!window.confirm(`Annullare l'ultimo esito di ${toast.name}?\n${toast.text}`)) return
     const id = toast.leadId
     setToast(null)
     try {
@@ -506,6 +533,16 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
       await load(rest, id)
     } catch (e) {
       setActionError(errorText(e))
+    }
+  }
+
+  const retryFailed = async (item: (typeof failed)[number]) => {
+    try {
+      await item.run()
+      setFailed((f) => f.filter((x) => x.id !== item.id))
+      showToast(item.toastText, item.leadId, item.name)
+    } catch (e) {
+      setFailed((f) => f.map((x) => (x.id === item.id ? { ...x, message: errorText(e) } : x)))
     }
   }
 
@@ -554,6 +591,19 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
 
   return (
     <div className={`lh-call ${lead && active ? "" : "no-bar"}`}>
+      {failed.map((item) => (
+        <div className="lh-failed" role="alert" key={item.id}>
+          <span>
+            <b>{item.name}</b>: esito NON salvato ({item.message}).
+          </span>
+          <button type="button" className="lh-link" onClick={() => retryFailed(item)}>
+            Riprova
+          </button>
+          <button type="button" className="lh-link" onClick={() => setFailed((f) => f.filter((x) => x.id !== item.id))}>
+            Chiudi
+          </button>
+        </div>
+      ))}
       {!online && (
         <div className="lh-offline" role="alert">
           <LIcon name="wifioff" size={16} /> Sei offline: gli esiti non possono essere salvati finché non torna la connessione.
@@ -839,7 +889,9 @@ export function CallModePage({ query, onClearQuery }: { query: string; onClearQu
 
       {toast && (
         <div className="lh-toast" role="status">
-          <span>{toast.text}</span>
+          <span>
+            <b>{toast.name}</b> · {toast.text}
+          </span>
           <button type="button" onClick={undo}>
             <LIcon name="undo" size={14} /> Annulla
           </button>

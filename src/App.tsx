@@ -28,6 +28,9 @@ import {
   fetchCoaching,
   fetchDashboard,
   fetchStats,
+  fetchStatsReport,
+  downloadStatsReport,
+  type ReportData,
   fetchTasks,
   fetchTaskMeta,
   createTask,
@@ -94,6 +97,8 @@ import {
 } from "./services/api"
 import { CallModePage } from "./leadhub/CallMode"
 import { DialModeSwitch, dialProps, useDialConfig } from "./leadhub/shared"
+import { fmtDate, fmtValue } from "./lib/reportFormat"
+import "./report.css"
 import { LeadAgendaPage } from "./leadhub/Agenda"
 import { LeadHubAdminPage } from "./leadhub/Admin"
 
@@ -2487,6 +2492,211 @@ function LeaderboardPanel() {
   )
 }
 
+/* ---------- Report completo (PDF / CSV / JSON) ---------- */
+
+const REPORT_CARDS: { key: string; icon: IconName; tone: "blue" | "orange" | "violet" | "green" }[] = [
+  { key: "contracts_signed", icon: "trend", tone: "green" },
+  { key: "customers_closed", icon: "users", tone: "orange" },
+  { key: "closed_deals", icon: "check", tone: "green" },
+  { key: "call_time_avg_s", icon: "clock", tone: "blue" },
+  { key: "call_time_total_s", icon: "phone", tone: "blue" },
+  { key: "call_time_per_appointment_s", icon: "calendar", tone: "violet" },
+  { key: "calls_per_appointment", icon: "phone", tone: "orange" },
+  { key: "close_rate", icon: "trend", tone: "green" },
+]
+
+function ReportPanel({ from, to, agentId, officeId, canViewAll }: { from: string; to: string; agentId: string; officeId: string; canViewAll: boolean }) {
+  const [report, setReport] = useState<ReportData | null>(null)
+  const [error, setError] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [anonymize, setAnonymize] = useState(false)
+  const [busy, setBusy] = useState<"pdf" | "csv" | "json" | null>(null)
+  const params = { from, to, agent_id: agentId || undefined, office_id: officeId || undefined }
+
+  useEffect(() => {
+    if (from > to) return
+    let current = true
+    setLoading(true)
+    setError("")
+    fetchStatsReport({ from, to, agent_id: agentId || undefined, office_id: officeId || undefined })
+      .then((data) => current && setReport(data))
+      .catch((err) => current && setError(err instanceof Error ? err.message : "Errore imprevisto"))
+      .finally(() => current && setLoading(false))
+    return () => {
+      current = false
+    }
+  }, [from, to, agentId, officeId])
+
+  const download = async (format: "pdf" | "csv" | "json") => {
+    setBusy(format)
+    setError("")
+    try {
+      await downloadStatsReport(params, format, anonymize)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Errore imprevisto")
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const defOf = (key: string) => report?.metrics.find((m) => m.key === key)
+  const groups = report ? [...new Set(report.metrics.map((m) => m.group))] : []
+  const showAgents = (report?.agents.length ?? 0) > 1
+
+  return (
+    <section className="panel standalone-panel report-panel">
+      <div className="panel-heading">
+        <div>
+          <p className="panel-kicker neutral">Dati per periodo, scaricabili</p>
+          <h2>Report completo</h2>
+        </div>
+        <div className="report-actions">
+          {(["pdf", "csv", "json"] as const).map((format) => (
+            <Button key={format} className="secondary-button" onClick={() => download(format)}>
+              {busy === format ? "Attendi…" : `Scarica ${format.toUpperCase()}`}
+            </Button>
+          ))}
+          {canViewAll && (
+            <label className="check-field report-anon">
+              <input type="checkbox" checked={anonymize} onChange={(e) => setAnonymize(e.target.checked)} />
+              <span>Anonimizza gli agenti</span>
+            </label>
+          )}
+        </div>
+      </div>
+
+      {loading && <p className="muted pad">Calcolo del report…</p>}
+      {error && (
+        <p className="form-error pad" role="alert">
+          {error}
+        </p>
+      )}
+
+      {report && !loading && (
+        <>
+          <div className="report-cards">
+            {REPORT_CARDS.map((c) => {
+              const def = defOf(c.key)!
+              return <MetricCard key={c.key} label={def.label} value={fmtValue(report.totals[c.key], def.unit)} detail={def.group} icon={c.icon} tone={c.tone} />
+            })}
+          </div>
+
+          {groups.map((group) => (
+            <div className="report-block" key={group}>
+              <h3>{group}</h3>
+              <div className="report-scroll">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>Metrica</th>
+                      <th>Totale</th>
+                      {showAgents && report.agents.map((a) => <th key={a.agent_id}>{a.name}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.metrics
+                      .filter((m) => m.group === group)
+                      .map((m) => (
+                        <tr key={m.key}>
+                          <td title={m.description}>{m.label}</td>
+                          <td>{fmtValue(report.totals[m.key], m.unit)}</td>
+                          {showAgents && report.agents.map((a) => <td key={a.agent_id}>{fmtValue(a.metrics[m.key], m.unit)}</td>)}
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+
+          <div className="report-block">
+            <h3>Contratti per prodotto</h3>
+            {report.products.length === 0 ? (
+              <p className="muted">Nessun contratto stipulato nel periodo.</p>
+            ) : (
+              <div className="report-scroll">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>Prodotto</th>
+                      <th>Contratti</th>
+                      <th>Clienti ch.</th>
+                      <th>Verif. OK</th>
+                      <th>KO</th>
+                      <th>In verifica</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.products.map((p) => (
+                      <tr key={p.product}>
+                        <td>{p.product}</td>
+                        <td>{p.contracts_signed}</td>
+                        <td>{p.customers_closed}</td>
+                        <td>{p.contracts_verified_ok}</td>
+                        <td>{p.contracts_ko}</td>
+                        <td>{p.contracts_in_verification}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <details className="report-block report-daily">
+            <summary>Dettaglio giorno per giorno ({report.daily.length})</summary>
+            {report.daily.length === 0 ? (
+              <p className="muted">Nessun dato nel periodo.</p>
+            ) : (
+              <div className="report-scroll">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>Data</th>
+                      <th>Chiamate</th>
+                      <th>Contatti</th>
+                      <th>Fissati</th>
+                      <th>Visti</th>
+                      <th>Conclusi</th>
+                      <th>Pacchi</th>
+                      <th>Contratti</th>
+                      <th>Clienti ch.</th>
+                      <th>Tempo chiam.</th>
+                      <th>Tempo medio per chiamata</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.daily.map((d) => (
+                      <tr key={d.date}>
+                        <td>{fmtDate(d.date)}</td>
+                        <td>{fmtValue(d.metrics.calls, "count")}</td>
+                        <td>{fmtValue(d.metrics.contacts, "count")}</td>
+                        <td>{fmtValue(d.metrics.appointments_set, "count")}</td>
+                        <td>{fmtValue(d.metrics.meetings_held, "count")}</td>
+                        <td>{fmtValue(d.metrics.closed_deals, "count")}</td>
+                        <td>{fmtValue(d.metrics.no_shows, "count")}</td>
+                        <td>{fmtValue(d.metrics.contracts_signed, "count")}</td>
+                        <td>{fmtValue(d.metrics.customers_closed, "count")}</td>
+                        <td>{fmtValue(d.metrics.call_time_total_s, "seconds")}</td>
+                        <td>{fmtValue(d.metrics.call_time_avg_s, "seconds")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </details>
+
+          <p className="muted pad report-note">
+            Il tempo di chiamata si misura dall'ultimo «Chiama ora» sullo stesso contatto fino all'esito, solo se l'esito arriva entro 30 minuti dall'avvio. Le chiamate senza avvio
+            registrato non hanno un tempo e non entrano nelle medie.
+          </p>
+        </>
+      )}
+    </section>
+  )
+}
+
 function PerformancePage({ user }: { user: SessionUser }) {
   const [kind, setKind] = useState<"ieri" | "settimana" | "mese" | "custom">("mese")
   const [customFrom, setCustomFrom] = useState(localIso(new Date()))
@@ -2708,6 +2918,7 @@ function PerformancePage({ user }: { user: SessionUser }) {
         </>
       )}
       {user.permissions.includes("stats.coaching") && <CoachingPanel />}
+      {from <= to && <ReportPanel from={from} to={to} agentId={agentId} officeId={officeId} canViewAll={Boolean(data?.can_view_all)} />}
       {showEntry && (
         <StatsModal
           agents={data?.can_view_all ? (data?.agents ?? []) : (data?.entry_agents ?? [])}

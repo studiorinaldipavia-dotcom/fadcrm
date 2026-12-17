@@ -501,6 +501,59 @@ export async function fetchStats(params: {
   return request(`/stats?${query.toString()}`);
 }
 
+/* ---------- Report completo (schema agency-performance-report 1.0) ---------- */
+
+export type ReportUnit = "count" | "percent" | "seconds" | "ratio";
+export type ReportMetricDef = { key: string; label: string; group: string; unit: ReportUnit; description: string };
+export type ReportValues = Record<string, number | null>;
+export type ReportData = {
+  agency: string;
+  period: { from: string; to: string; days: number };
+  metrics: ReportMetricDef[];
+  totals: ReportValues;
+  agents: { agent_id: string; name: string; metrics: ReportValues }[];
+  daily: { date: string; metrics: ReportValues }[];
+  products: {
+    product: string;
+    contracts_signed: number;
+    customers_closed: number;
+    contracts_verified_ok: number;
+    contracts_ko: number;
+    contracts_in_verification: number;
+  }[];
+};
+
+export type ReportParams = { from: string; to: string; agent_id?: string; office_id?: string };
+
+const reportQuery = (params: ReportParams, extra: Record<string, string> = {}) => {
+  const q = new URLSearchParams({ from: params.from, to: params.to, ...extra });
+  if (params.agent_id) q.set("agent_id", params.agent_id);
+  if (params.office_id) q.set("office_id", params.office_id);
+  return q.toString();
+};
+
+export async function fetchStatsReport(params: ReportParams): Promise<ReportData> {
+  return request(`/stats-report?${reportQuery(params)}`);
+}
+
+/** Scarica il report (pdf, csv o json) con gli stessi filtri della pagina */
+export async function downloadStatsReport(params: ReportParams, format: "pdf" | "csv" | "json", anonymize: boolean): Promise<void> {
+  const q = reportQuery(params, { format, download: "1", ...(anonymize ? { anonymize: "1" } : {}) });
+  const response = await fetch(`${API_BASE_URL}/stats-report?${q}`, { credentials: "same-origin" });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error || "Impossibile scaricare il report");
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `report-performance_${params.from}_${params.to}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export type StatsInput = {
   date: string;
   agent_id?: string;

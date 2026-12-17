@@ -3,7 +3,8 @@ import { UUID_RE } from "./_shared/customers";
 import { MAX_VOICEMAIL_TRIES, getCallWindow, getDialConfig, romeDayRange } from "./_shared/leads";
 
 // Call Mode: restituisce UN solo lead alla volta (mai l'elenco completo) piu' i contatori dell'agente.
-// Insieme al lead da chiamare manda anche "next" (il successivo), cosi' l'app passa al contatto dopo senza aspettare il server.
+// Manda in blocco il lead da chiamare e i 2 successivi (3 contatti alla volta): l'app passa al contatto dopo senza aspettare
+// il server e ne chiede altri 3 solo quando arriva all'ultimo.
 // Ordine: prima i richiami scaduti, poi i nuovi, per ultimi i "Segreteria/NR" (fine lista).
 // Con il filtro citta' (?cities=pavia,milano) vale lo stesso ordine ma solo per quelle citta':
 // finiti i nuovi contatti di quelle citta', si richiamano anche le loro segreterie.
@@ -82,7 +83,7 @@ export const handler = route("GET", async (event) => {
              CASE WHEN outcome = 'da_ricontattare' THEN callback_at END ASC NULLS LAST,
              CASE WHEN outcome = 'segreteria' THEN outcome_at END ASC NULLS LAST,
              lower(coalesce(city, '')), id
-    LIMIT 2`;
+    LIMIT 3`;
 
   // le interrogazioni sono indipendenti: partono insieme (prima erano una dopo l'altra)
   const [session, dial, cRows, cityRows, todayRows, leadRows] = await Promise.all([
@@ -100,11 +101,11 @@ export const handler = route("GET", async (event) => {
   // fuori orario resta solo il lead aperto dalla ricerca
   const candidates = (session.active ? leadRows : leadRows.filter((r) => r.is_focus === true)).map(({ is_focus: _f, ...lead }) => lead);
   const lead = candidates[0];
-  const next = candidates[1];
+  const queue = candidates.slice(1, 3);
 
   return json(200, {
     lead: lead ?? null,
-    next: next ?? null,
+    queue,
     cities,
     counts: {
       fresh: c.fresh,

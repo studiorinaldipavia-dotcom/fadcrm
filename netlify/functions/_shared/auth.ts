@@ -212,12 +212,10 @@ export async function loadSessionUser(userId: string): Promise<SessionUser | nul
   const u = rows[0];
   if (!u || u.status !== "attivo") return null;
 
-  const base = await sql`
-    SELECT permission_key FROM role_permissions WHERE role = ${u.role}
-  `;
-  const overrides = await sql`
-    SELECT permission_key, granted FROM user_permissions WHERE user_id = ${u.id}
-  `;
+  const [base, overrides] = await Promise.all([
+    sql`SELECT permission_key FROM role_permissions WHERE role = ${u.role}`,
+    sql`SELECT permission_key, granted FROM user_permissions WHERE user_id = ${u.id}`,
+  ]);
   const perms = new Set<string>(base.map((r) => r.permission_key as string));
   for (const o of overrides) {
     if (o.granted) perms.add(o.permission_key as string);

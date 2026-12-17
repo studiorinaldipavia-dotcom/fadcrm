@@ -58,7 +58,7 @@ export function NotificationsBell({ onNavigate }: { onNavigate: (label: string) 
     load()
     const t = setInterval(() => {
       if (!document.hidden) load()
-    }, 60000)
+    }, 180000) // ogni 3 minuti (i promemoria sono comunque preparati ogni 15)
     const onFocus = () => load()
     window.addEventListener("focus", onFocus)
     return () => {
