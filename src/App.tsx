@@ -1193,12 +1193,14 @@ function ConfirmNameModal({
   warning,
   onClose,
   onConfirm,
+  children,
 }: {
   name: string
   title: string
   warning: string
   onClose: () => void
   onConfirm: (typed: string) => Promise<void>
+  children?: ReactNode
 }) {
   const [typed, setTyped] = useState("")
   const [busy, setBusy] = useState(false)
@@ -1234,6 +1236,7 @@ function ConfirmNameModal({
           <p className="form-error" style={{ margin: 0 }}>
             {warning}
           </p>
+          {children}
           <label className="delete-field">
             <span>Per confermare scrivi nome e cognome</span>
             <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} autoFocus autoComplete="off" />
@@ -1809,6 +1812,7 @@ function AgentModal({
   const [tempPassword, setTempPassword] = useState("")
   const [busy, setBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [receiverId, setReceiverId] = useState("")
 
   const update = (key: keyof AgentInput, value: string) =>
     setForm((current) => ({ ...current, [key]: value }))
@@ -2066,16 +2070,43 @@ function AgentModal({
       {deleting && agent && (
         <ConfirmNameModal
           title="Eliminare il profilo?"
-          warning="Il profilo verrà cancellato per sempre, con le sue statistiche e il calendario personale. Se ha clienti o task della segreteria collegati non si può eliminare: va disattivato."
+          warning="Il profilo verrà cancellato per sempre, con le sue statistiche e il calendario personale. Clienti, task della segreteria e appuntamenti in corso passano alla persona scelta qui sotto; i contratti restano nel gestionale."
           name={`${agent.first_name} ${agent.last_name}`}
           onClose={() => setDeleting(false)}
           onConfirm={async (typed) => {
-            await deleteAgent(agent.id, typed)
+            try {
+              await deleteAgent(agent.id, typed, receiverId)
+            } catch (e) {
+              // provvigioni o contratti senza altri agenti: serve una conferma esplicita
+              if ((e as { code?: string })?.code === "confirm_losses" && window.confirm(`${(e as Error).message}\n\nProcedere comunque?`)) {
+                await deleteAgent(agent.id, typed, receiverId, true)
+              } else {
+                throw e
+              }
+            }
             setDeleting(false)
             onChanged()
             onClose()
           }}
-        />
+        >
+          <label className="delete-field">
+            <span>Chi riceve clienti, task e appuntamenti in corso</span>
+            <select
+              value={receiverId}
+              onChange={(e) => setReceiverId(e.target.value)}
+              style={{ height: 40, padding: "0 10px", border: "1px solid var(--line)", borderRadius: 9, color: "var(--ink)", background: "var(--surface-soft)" }}
+            >
+              <option value="">Io (chi sta eliminando)</option>
+              {data.agents
+                .filter((a) => a.id !== agent.id && a.status === "attivo")
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.first_name} {a.last_name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </ConfirmNameModal>
       )}
     </div>
   )

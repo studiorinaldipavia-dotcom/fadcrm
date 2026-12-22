@@ -179,8 +179,11 @@ export async function fetchAgents(): Promise<AgentsData> {
   return data;
 }
 
-export async function deleteAgent(id: string, confirm_name: string) {
-  return request<{ ok: true }>("/agents-delete", { method: "POST", body: JSON.stringify({ id, confirm_name }) });
+export async function deleteAgent(id: string, confirm_name: string, reassign_to?: string, accept_losses = false) {
+  return request<{ ok: true }>("/agents-delete", {
+    method: "POST",
+    body: JSON.stringify({ id, confirm_name, reassign_to: reassign_to || undefined, accept_losses }),
+  });
 }
 
 const roleCall = <T>(payload: Record<string, unknown>) =>
