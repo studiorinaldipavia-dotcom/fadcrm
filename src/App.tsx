@@ -30,6 +30,7 @@ import {
   fetchStats,
   fetchStatsReport,
   downloadStatsReport,
+  saveBlob,
   type ReportData,
   fetchTasks,
   fetchTaskMeta,
@@ -2536,12 +2537,12 @@ const REPORT_CARDS: { key: string; icon: IconName; tone: "blue" | "orange" | "vi
   { key: "close_rate", icon: "trend", tone: "green" },
 ]
 
-function ReportPanel({ from, to, agentId, officeId, canViewAll }: { from: string; to: string; agentId: string; officeId: string; canViewAll: boolean }) {
+function ReportPanel({ from, to, agentId, officeId, canViewAll, scopeName }: { from: string; to: string; agentId: string; officeId: string; canViewAll: boolean; scopeName: string }) {
   const [report, setReport] = useState<ReportData | null>(null)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
   const [anonymize, setAnonymize] = useState(false)
-  const [busy, setBusy] = useState<"pdf" | "csv" | "json" | null>(null)
+  const [busy, setBusy] = useState<"pdf" | "xlsx" | "csv" | "json" | null>(null)
   const params = { from, to, agent_id: agentId || undefined, office_id: officeId || undefined }
 
   useEffect(() => {
@@ -2558,11 +2559,27 @@ function ReportPanel({ from, to, agentId, officeId, canViewAll }: { from: string
     }
   }, [from, to, agentId, officeId])
 
-  const download = async (format: "pdf" | "csv" | "json") => {
+  // PDF ed Excel si creano qui nel browser dai dati del report (nessuna dipendenza dal server per il file);
+  // CSV e JSON arrivano dal server
+  const download = async (format: "pdf" | "xlsx" | "csv" | "json") => {
     setBusy(format)
     setError("")
     try {
-      await downloadStatsReport(params, format, anonymize)
+      if (format === "csv" || format === "json") {
+        await downloadStatsReport(params, format, anonymize)
+      } else {
+        const data = await fetchStatsReport({ ...params, anonymize })
+        const scope = anonymize ? `${scopeName} (agenti anonimizzati)` : scopeName
+        const label = scope.charAt(0).toUpperCase() + scope.slice(1)
+        const name = `report-performance_${from}_${to}.${format}`
+        if (format === "pdf") {
+          const { buildPdf } = await import("./lib/reportPdf")
+          saveBlob(new Blob([(await buildPdf(data, label)) as BlobPart], { type: "application/pdf" }), name)
+        } else {
+          const { buildXlsx } = await import("./lib/reportXlsx")
+          saveBlob(new Blob([buildXlsx(data, label) as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), name)
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Errore imprevisto")
     } finally {
@@ -2582,9 +2599,9 @@ function ReportPanel({ from, to, agentId, officeId, canViewAll }: { from: string
           <h2>Report completo</h2>
         </div>
         <div className="report-actions">
-          {(["pdf", "csv", "json"] as const).map((format) => (
-            <Button key={format} className="secondary-button" onClick={() => download(format)}>
-              {busy === format ? "Attendi…" : `Scarica ${format.toUpperCase()}`}
+          {(["pdf", "xlsx", "csv", "json"] as const).map((format) => (
+            <Button key={format} className={format === "pdf" || format === "xlsx" ? "primary-button" : "secondary-button"} onClick={() => download(format)}>
+              {busy === format ? "Attendi…" : format === "xlsx" ? "Scarica Excel" : `Scarica ${format.toUpperCase()}`}
             </Button>
           ))}
           {canViewAll && (
@@ -2949,7 +2966,22 @@ function PerformancePage({ user }: { user: SessionUser }) {
         </>
       )}
       {user.permissions.includes("stats.coaching") && <CoachingPanel />}
-      {from <= to && <ReportPanel from={from} to={to} agentId={agentId} officeId={officeId} canViewAll={Boolean(data?.can_view_all)} />}
+      {from <= to && (
+        <ReportPanel
+          from={from}
+          to={to}
+          agentId={agentId}
+          officeId={officeId}
+          canViewAll={Boolean(data?.can_view_all)}
+          scopeName={
+            agentId
+              ? `agente ${(() => { const a = data?.agents.find((x) => x.id === agentId); return a ? `${a.first_name} ${a.last_name}` : "" })()}`.trim()
+              : officeId
+                ? `ufficio ${data?.offices.find((o) => o.id === officeId)?.name ?? ""}`.trim()
+                : "tutta l'agenzia"
+          }
+        />
+      )}
       {showEntry && (
         <StatsModal
           agents={data?.can_view_all ? (data?.agents ?? []) : (data?.entry_agents ?? [])}

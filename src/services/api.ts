@@ -510,6 +510,9 @@ export type ReportUnit = "count" | "percent" | "seconds" | "ratio";
 export type ReportMetricDef = { key: string; label: string; group: string; unit: ReportUnit; description: string };
 export type ReportValues = Record<string, number | null>;
 export type ReportData = {
+  schema: string;
+  schema_version: string;
+  generated_at: string;
   agency: string;
   period: { from: string; to: string; days: number };
   metrics: ReportMetricDef[];
@@ -526,12 +529,13 @@ export type ReportData = {
   }[];
 };
 
-export type ReportParams = { from: string; to: string; agent_id?: string; office_id?: string };
+export type ReportParams = { from: string; to: string; agent_id?: string; office_id?: string; anonymize?: boolean };
 
 const reportQuery = (params: ReportParams, extra: Record<string, string> = {}) => {
   const q = new URLSearchParams({ from: params.from, to: params.to, ...extra });
   if (params.agent_id) q.set("agent_id", params.agent_id);
   if (params.office_id) q.set("office_id", params.office_id);
+  if (params.anonymize) q.set("anonymize", "1");
   return q.toString();
 };
 
@@ -547,10 +551,15 @@ export async function downloadStatsReport(params: ReportParams, format: "pdf" | 
     const data = await response.json().catch(() => null);
     throw new Error(data?.error || "Impossibile scaricare il report");
   }
-  const url = URL.createObjectURL(await response.blob());
+  saveBlob(await response.blob(), `report-performance_${params.from}_${params.to}.${format}`);
+}
+
+/** Salva un file sul dispositivo (download dal browser) */
+export function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `report-performance_${params.from}_${params.to}.${format}`;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
